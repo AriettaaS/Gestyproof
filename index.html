@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GestyProof</title>
+<style>
+  * { box-sizing: border-box; }
+  body { background: #eff4f2; color: #122c27; font: 16px system-ui, sans-serif; margin: 0; }
+  main { max-width: 920px; margin: 3rem auto; padding: 0 1rem; }
+  h1 { font-size: 3rem; margin: 0; }
+  h2 { margin-top: 0; font-size: 1.2rem; }
+  section { background: white; border: 1px solid #cbdad4; border-radius: 14px; padding: 1.25rem; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 1rem; }
+  label { display: grid; gap: .35rem; margin-bottom: .75rem; }
+  input, select, button { font: inherit; padding: .65rem; border: 1px solid #8da49b; border-radius: 6px; }
+  button { background: #145643; color: white; cursor: pointer; }
+  button:disabled { opacity: .55; cursor: default; }
+  #status[data-error] { color: #982d28; }
+  #status { min-height: 1.5em; }
+</style>
+<main>
+  <h1>GestyProof</h1>
+  <p>Organiza tareas y registra sus prerrequisitos.</p>
+  <div class="grid">
+    <section>
+      <h2>Tareas</h2>
+      <form id="tasks">
+        <label>Nombre de la tarea <input id="name" required maxlength="80"></label>
+        <button id="add-task">Agregar tarea</button>
+      </form>
+      <ul id="task-list"></ul>
+    </section>
+    <section>
+      <h2>Registrar dependencia</h2>
+      <form id="dependencies">
+        <label>Tarea <select id="task" required></select></label>
+        <label>Prerrequisito <select id="prerequisite" required></select></label>
+        <button id="register">Registrar dependencia</button>
+      </form>
+      <p id="status" role="status"></p>
+    </section>
+    <section>
+      <h2 id="count">Dependencias (0)</h2>
+      <ul id="edges"></ul>
+    </section>
+  </div>
+</main>
+<script type="module">
+  const byId = (id) => document.getElementById(id);
+  const tasks = ['Planear', 'Investigar', 'Redactar'];
+  const task = byId('task');
+  const prerequisite = byId('prerequisite');
+  const register = byId('register');
+  const status = byId('status');
+  const name = byId('name');
+  let matrix = '0'.repeat(64);
+
+  function item(text) {
+    const element = document.createElement('li');
+    element.textContent = text;
+    return element;
+  }
+
+  function renderTasks() {
+    byId('task-list').replaceChildren(...tasks.map(item));
+    for (const select of [task, prerequisite]) {
+      const previous = select.value;
+      select.replaceChildren(new Option('Selecciona una tarea', ''));
+      tasks.forEach((label, index) => select.add(new Option(label, index)));
+      select.value = previous;
+    }
+    byId('add-task').disabled = tasks.length >= 8;
+  }
+
+  function renderEdges() {
+    const edges = [];
+    tasks.forEach((label, row) => {
+      tasks.forEach((required, column) => {
+        if (matrix[row * 8 + column] === '1') edges.push(item(label + ' → ' + required));
+      });
+    });
+    byId('count').textContent = 'Dependencias (' + edges.length + ')';
+    byId('edges').replaceChildren(...(edges.length ? edges : [item('Aún no hay dependencias.')]));
+  }
+
+  byId('tasks').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const label = name.value.trim();
+    if (!label || tasks.some((existing) => existing.toLowerCase() === label.toLowerCase())) {
+      name.setCustomValidity('Escribe un nombre nuevo para la tarea.');
+      name.reportValidity();
+      return;
+    }
+    if (tasks.length >= 8) return;
+    tasks.push(label);
+    event.target.reset();
+    renderTasks();
+  });
+  name.addEventListener('input', () => name.setCustomValidity(''));
+
+  byId('dependencies').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (register.disabled) return;
+    const query = new URLSearchParams({ matrix, task: task.value, prerequisite: prerequisite.value });
+    const selectedTask = tasks[task.value];
+    const selectedPrerequisite = tasks[prerequisite.value];
+    register.disabled = true;
+    try {
+      const response = await fetch('/dependency?' + query);
+      if (!response.ok) throw new Error('Núcleo no disponible');
+      const result = await response.json();
+      const messages = {
+        accepted: 'Aceptada: ' + selectedTask + ' requiere ' + selectedPrerequisite + '.',
+        self: 'Rechazada: una tarea no puede depender de sí misma.',
+        duplicate: 'Rechazada: esa dependencia ya está registrada.',
+        cycle: 'Rechazada: la dependencia cerraría un ciclo.',
+      };
+      matrix = result.matrix;
+      renderEdges();
+      status.textContent = messages[result.reason];
+      status.toggleAttribute('data-error', result.reason !== 'accepted');
+    } catch {
+      status.textContent = 'El núcleo no está disponible. El grafo conserva sus dependencias.';
+      status.setAttribute('data-error', '');
+    } finally {
+      register.disabled = false;
+    }
+  });
+
+  renderTasks();
+  renderEdges();
+</script>
+</html>
